@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<Export generator="Cache" version="25">
+  <Document name="byte-hunter.ZPM">
+    <Module>
+      <Name>byte-hunter</Name>
+      <Version>0.26.1</Version>
+      <Description>Disk usage and orphan analyser for InterSystems IRIS, IRIS for Health, Health Connect and HealthShare: size per namespace, database, global and class, orphaned data (message bodies, streams, DSTIME, deleted classes, DICOM data), and deleting it with export and restore when switched on. Terminal report, REST API and web dashboard.</Description>
+      <Keywords>disk usage,storage,database,globals,monitoring,orphans,cleanup,interoperability,healthshare</Keywords>
+      <Packaging>module</Packaging>
+      <SourcesRoot>src</SourcesRoot>
+      <Resource Name="isc.bytehunter.PKG"/>
+      <UnitTest Name="/tests" Package="isc.bytehunter.tests" Phase="test"/>
+      <!-- after install and upgrade: rebuild indices whose definition changed -->
+      <Invoke Class="isc.bytehunter.Installer" Method="AfterInstall" Phase="Activate" When="After"/>
+      <!-- dashboard files, no data: everything goes through the API.
+           Copied to ${cspdir}byte-hunter (replacing what was there) and served by isc.bytehunter.web.Files -->
+      <FileCopy Name="/web/" Target="${cspdir}byte-hunter/"/>
+      <!-- the attributes of WebApplication are the properties of Security.Applications.
+           AutheEnabled: 64 = unauthenticated, 32 = password. IsNameSpaceDefault="0": a new web
+           application would otherwise become the default one of its namespace (/csp/user in USER) -->
+      <WebApplication
+        Name="/byte-hunter"
+        Path="${cspdir}byte-hunter/"
+        DispatchClass="isc.bytehunter.web.Files"
+        Recurse="1"
+        RedirectEmptyPath="1"
+        IsNameSpaceDefault="0"
+        AutheEnabled="64"
+        MatchRoles=":{$globalsDbRole}"/>
+      <!-- JSON API used by the dashboard, requires %Admin_Manage:USE. UseCookies 2 = always -->
+      <WebApplication
+        Name="/api/byte-hunter"
+        DispatchClass="isc.bytehunter.api.REST"
+        Recurse="1"
+        IsNameSpaceDefault="0"
+        AutheEnabled="32"
+        CookiePath="/api/byte-hunter/"
+        UseCookies="2"/>
+    </Module>
+  </Document>
+</Export>

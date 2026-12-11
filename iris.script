@@ -1,0 +1,20 @@
+zn "%SYS"
+Do ##class(Security.Users).UnExpireUserPasswords("*")
+
+// Install IPM
+d ##class(Security.SSLConfigs).Create("z") s r=##class(%Net.HttpRequest).%New(),r.Server="pm.community.intersystems.com",r.SSLConfiguration="z" d r.Get("/packages/zpm/latest/installer"),$system.OBJ.LoadStream(r.HttpResponse.Data,"c")
+// Own namespace and database for byte-hunter, so its snapshots do not show up in the data it analyses
+set dir=##class(%File).NormalizeDirectory("bytehunter",$system.Util.ManagerDirectory()) do ##class(%File).CreateDirectoryChain(dir)
+do ##class(Security.Resources).Create("%DB_BYTEHUNTER","byte-hunter database","","") do ##class(Security.Roles).Create("%DB_BYTEHUNTER","byte-hunter database","%DB_BYTEHUNTER:RW")
+write ##class(SYS.Database).CreateDatabase(dir,,,,"%DB_BYTEHUNTER"),!
+kill p set p("Directory")=dir,p("Resource")="%DB_BYTEHUNTER" write ##class(Config.Databases).Create("BYTEHUNTER",.p),!
+kill p set p("Globals")="BYTEHUNTER",p("Routines")="BYTEHUNTER" write ##class(Config.Namespaces).Create("BYTEHUNTER",.p),!
+
+// Map IPM to all namespaces, including the one just created
+zpm "enable -map -globally"
+
+// Load byte-hunter from the build directory
+zn "BYTEHUNTER"
+zpm "load /opt/irisbuild/ -v":1:1
+
+halt

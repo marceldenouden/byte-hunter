@@ -1,0 +1,505 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Byte Hunter</title>
+  <link rel="icon" href="byte-hunter-icon.png">
+  <script>
+    // Load the dashboard files from the dashboard folder, also when the page is opened as
+    // /byte-hunter without trailing slash: the server serves it without redirecting, because
+    // behind a reverse proxy the redirect target can be wrong. The tags are written here, after
+    // <base>, so the browser cannot fetch them early against the wrong folder.
+    (function () {
+      var path = location.pathname;
+      if (path.slice(-1) !== '/') path = /\.html?$/i.test(path) ? path.replace(/[^/]*$/, '') : path + '/';
+      document.write('<base href="' + path.replace(/"/g, '%22') + '">'
+        + '<link rel="stylesheet" href="style.css">'
+        + '<script src="vendor/echarts.min.js"><\/script>');
+    })();
+  </script>
+</head>
+<body class="viz-root">
+  <header class="topbar">
+    <div class="brand">
+      <button id="about-toggle" type="button" class="ghost icon-button" title="About byte-hunter" aria-expanded="false" aria-controls="about">
+        <img src="byte-hunter-icon.png" alt="About byte-hunter" class="brand-icon">
+      </button>
+      <strong>Byte Hunter</strong>
+      <span id="instance" class="muted"></span>
+    </div>
+    <div id="about" class="about" role="dialog" aria-labelledby="about-title" hidden>
+      <h3 id="about-title">Byte Hunter <span id="about-version" class="muted"></span></h3>
+      <p class="muted">Disk usage analysis for InterSystems IRIS and the products built on it: IRIS for Health,
+        Health Connect and HealthShare. It shows which databases, namespaces, globals and classes take
+        space, how that changes over time, and which data nothing refers to any more.</p>
+      <ul>
+        <li><strong>Read-only by default.</strong> Scans only read, and byte-hunter only writes its own data
+          (snapshots, orphan scans and settings). It deletes orphans only when that is switched on: it is then
+          called Byte Killer, and asks for a typed confirmation for every finding.</li>
+        <li><strong>Sizes.</strong> Fast scans count the blocks allocated to each global, exact scans read every
+          block and also give the space in use. Values marked as an estimate are calculated, not measured.</li>
+        <li><strong>Orphans are candidates.</strong> An orphan means byte-hunter found nothing that refers to the
+          data and could prove it is old enough. It is not a guarantee that nothing uses it: check before you
+          delete anything.</li>
+        <li><strong>No warranty.</strong> MIT license: provided as is, without warranty of any kind. Charts by
+          Apache ECharts (Apache-2.0).</li>
+      </ul>
+      <p><a href="https://github.com/marceldenouden/byte-hunter#readme" target="_blank" rel="noopener">Documentation (README)</a></p>
+    </div>
+    <!-- opens at the section of the current tab -->
+    <div id="help" class="about help" role="dialog" aria-labelledby="help-title" hidden>
+      <h3 id="help-title">Help</h3>
+      <nav class="help-nav" aria-label="Help sections">
+        <button type="button" data-help="start">Start here</button>
+        <button type="button" data-help="overview">Overview</button>
+        <button type="button" data-help="namespace">Namespace</button>
+        <button type="button" data-help="classes">Classes</button>
+        <button type="button" data-help="growth">Growth</button>
+        <button type="button" data-help="orphans">Orphans</button>
+        <button type="button" data-help="snapshots">Snapshots</button>
+        <button type="button" data-help="terms">Terms</button>
+      </nav>
+      <section data-help="start">
+        <ul>
+          <li><strong>Take a snapshot</strong> with <em>Scan now</em>. A snapshot records the size of every database, global and
+            class at that moment. <em>Fast</em> counts the blocks allocated to each global; <em>exact</em> reads every block and
+            also gives the space in use, but takes longer.</li>
+          <li><strong>Schedule the daily task</strong> so there is history: growth needs two snapshots, and the orphan scan
+            proves age from older ones. In the terminal: <code>do ##class(isc.bytehunter.Task).Schedule()</code>.</li>
+          <li><strong>Run an orphan scan</strong> on the Orphans tab to find data nothing refers to any more. It only reads.</li>
+          <li>The filters at the top (system databases and namespaces, Interop, HealthShare) apply to the size tabs, not to
+            Orphans and Snapshots.</li>
+        </ul>
+      </section>
+      <section data-help="overview" hidden>
+        <ul>
+          <li><strong>On disk</strong> is the size of the database files (<code>IRIS.DAT</code>). Inside a file, space is
+            <strong>allocated</strong> to globals, <strong>free</strong> (which compact and truncate can give back), or
+            overhead (maps and pointer blocks).</li>
+          <li><strong>Stream files</strong> are file streams, kept in each database's stream folder: disk space outside the
+            database files.</li>
+          <li><strong>Namespaces</strong> shows the space each namespace sees through its mappings. A database shared by several
+            namespaces counts in each of them, so the namespaces add up to more than the databases.</li>
+        </ul>
+      </section>
+      <section data-help="namespace" hidden>
+        <ul>
+          <li>The treemap goes database &rsaquo; category &rsaquo; global, sized by allocated space. Click a block to zoom in.</li>
+          <li>The <strong>category</strong> comes from the class that stores data in the global, and its name: Application,
+            Interoperability, HealthShare, Code, Logs, Temporary, Analytics, System, byte-hunter's own, or
+            <strong>Unattributed</strong> when no class stores in it.</li>
+          <li><strong>Largest classes</strong> adds up the globals each class stores data in (data, indexes, streams).</li>
+          <li><strong>Pending IRIS BI changes</strong> and <strong>Shared stream storage</strong> are counted live when you ask,
+            not taken from the snapshot.</li>
+        </ul>
+      </section>
+      <section data-help="classes" hidden>
+        <ul>
+          <li>For each class, the space of its globals between two snapshots, its number of objects and bytes per object.</li>
+          <li>Objects marked <em>IDs issued</em> come from the ID counter: deleted objects still count, so it is an upper bound.
+            Classes with a bitmap extent index are counted exactly.</li>
+          <li>Click a class for its size, objects and bytes per object over all snapshots in between.</li>
+        </ul>
+      </section>
+      <section data-help="growth" hidden>
+        <ul>
+          <li>The change in allocated space between two snapshots, per global and per database: growth to the right,
+            shrinkage to the left.</li>
+          <li>Allocated space only goes down when data is deleted <em>and</em> the blocks are freed; a database file only shrinks
+            after compact and truncate.</li>
+        </ul>
+      </section>
+      <section data-help="orphans" hidden>
+        <ul>
+          <li>The orphan scan looks for data nothing refers to any more: message bodies without a header, globals of deleted
+            classes, global and file streams nobody points to, and IRIS BI changes nothing will process. It only reads.</li>
+          <li><strong>Orphans</strong> are proven older than the minimum age you choose. <strong>Unproven</strong>: nothing
+            refers to them either, but their age cannot be proven (yet), so they are not counted.</li>
+          <li><strong>Confidence</strong> (high, medium, low) says how sure the scan is; the finding's notes say why.
+            Sizes marked <em>estimate</em> are calculated, not measured.</li>
+          <li>Findings are candidates: check before you delete anything. byte-hunter only deletes when it is switched
+            to <strong>Byte Killer</strong>: users with the <code>ByteHunter_Cleanup</code> privilege have a <em>Byte
+            Killer</em> button in the top bar for that. They can then delete the orphans of one finding at a time, after
+            typing <code>yes</code>. Each orphan is checked again and exported first. Every login starts as Byte Hunter
+            again. Deleted findings are struck through until the next scan; <strong>Show</strong> above the findings
+            lists only the deleted ones, or only the others.</li>
+          <li>Orphan scans are kept 90 days (<code>OrphanRetentionDays</code>).</li>
+          <li><strong>To schedule it</strong>, add a task of type <em>Byte Hunter orphan scan</em> in the Task Manager, in the
+            namespace byte-hunter is installed in. <em>Analyzers</em>: comma separated, of <code>interop</code>,
+            <code>deleted-classes</code>, <code>global-streams</code>, <code>file-streams</code>, <code>dstime</code> and <code>dicom-data</code>, empty
+            for all. <em>Namespaces</em>: the namespaces to judge, comma separated, empty for all. <em>RetentionDays</em>:
+            how long to keep orphan scans, empty for the setting, 0 for ever. The interop and stream analyzers take the longest.</li>
+          <li><strong>Namespace</strong> and <strong>Analyzer</strong> narrow a scan. With one namespace, the scan also reads
+            the namespaces that see one of its message body or stream globals: they may refer to its data. File streams reads all namespaces when
+            the namespace has stream files, since any namespace can refer to a file by its path.</li>
+        </ul>
+      </section>
+      <section data-help="snapshots" hidden>
+        <ul>
+          <li>Every scan, newest first, also failed ones. <strong>Snapshot size</strong> is what byte-hunter stores for it, an
+            estimate; the Instance columns describe the instance when the scan ran.</li>
+          <li>The daily task deletes snapshots older than 90 days (<code>RetentionDays</code>). Deleting frees space inside the
+            database; the database file does not shrink.</li>
+        </ul>
+      </section>
+      <section data-help="terms" hidden>
+        <dl class="detail">
+          <dt>Snapshot</dt><dd>The stored result of one sizing scan.</dd>
+          <dt>Allocated, used</dt><dd>Blocks given to a global, and the part of them holding data (exact mode only).</dd>
+          <dt>System database</dt><dd>One installed with the product, such as IRISLIB, ENSLIB and HSLIB. Hidden by default.</dd>
+          <dt>Shared database</dt><dd>A database several namespaces see, such as HSAUDIT on HealthShare.</dd>
+          <dt>Minimum age</dt><dd>How old an orphan must be proven to be: a week, a month, half a year or a year.</dd>
+          <dt>Counter history</dt><dd>The ID counters every snapshot records; IDs at or below a counter's value back then
+            existed then. This is how most orphans' age is proven.</dd>
+        </dl>
+      </section>
+      <p><a href="https://github.com/marceldenouden/byte-hunter#readme" target="_blank" rel="noopener">More in the README</a></p>
+    </div>
+    <div class="session">
+      <span id="user" class="muted"></span>
+      <!-- only for users with the ByteHunter_Cleanup privilege -->
+      <button id="killer-toggle" type="button" class="ghost killer-toggle" hidden></button>
+      <button id="help-toggle" type="button" class="ghost" title="How to read this dashboard" aria-expanded="false" aria-controls="help">Help</button>
+      <button id="theme" type="button" class="ghost" title="Toggle light/dark">Theme</button>
+      <button id="logout" type="button" class="ghost" hidden>Log out</button>
+    </div>
+  </header>
+
+  <!-- shown when the API answers 401 -->
+  <section id="login" class="card login" hidden>
+    <h2>Log in</h2>
+    <p class="muted">Use an IRIS account with the %Admin_Manage privilege.</p>
+    <form id="login-form">
+      <label>User <input name="user" autocomplete="username" required></label>
+      <label>Password <input name="password" type="password" autocomplete="current-password" required></label>
+      <button type="submit">Log in</button>
+      <p id="login-error" class="error" hidden></p>
+    </form>
+  </section>
+
+  <main id="app" hidden>
+    <!-- one filter row scopes everything below it -->
+    <div class="filters">
+      <label>Snapshot <select id="snapshot"></select></label>
+      <label class="check"><input type="checkbox" id="include-system"> Show system databases</label>
+      <label class="check" title="Namespaces whose own database is a system database, such as %SYS, HSLIB and HSSYS"><input type="checkbox" id="include-system-namespaces"> Show system namespaces</label>
+      <label class="check" title="Leave out the Interoperability category: ^Ens.* globals and Ens.*, EnsLib.* classes, such as message headers, HL7 messages and logs"><input type="checkbox" id="hide-interop"> Hide Interop</label>
+      <!-- only on IRIS for Health and HealthShare, see /status -->
+      <label class="check" id="hide-healthshare-filter" title="Leave out the HealthShare category: ^HS.* globals and HS.*, HSFHIR.*, %ZHSLIB.* classes" hidden><input type="checkbox" id="hide-healthshare"> Hide HealthShare</label>
+      <span class="spacer"></span>
+      <span class="scan-controls">
+        <label>Mode
+          <select id="mode">
+            <option value="fast">fast (allocated only)</option>
+            <option value="exact">exact (full scan)</option>
+          </select>
+        </label>
+        <button id="scan" type="button">Scan now</button>
+      </span>
+    </div>
+    <div id="progress" class="progress" hidden>
+      <div class="progress-track"><div class="progress-fill" id="progress-fill"></div></div>
+      <span id="progress-text" class="muted"></span>
+    </div>
+    <p id="scan-message" class="error" hidden></p>
+    <p id="message" class="error" hidden></p>
+
+    <nav class="tabs" role="tablist">
+      <button type="button" role="tab" data-tab="overview" aria-selected="true">Overview</button>
+      <button type="button" role="tab" data-tab="namespace" aria-selected="false">Namespace</button>
+      <button type="button" role="tab" data-tab="classes" aria-selected="false">Classes</button>
+      <button type="button" role="tab" data-tab="growth" aria-selected="false">Growth</button>
+      <button type="button" role="tab" data-tab="orphans" aria-selected="false">Orphans</button>
+      <button type="button" role="tab" data-tab="snapshots" aria-selected="false">Snapshots</button>
+    </nav>
+    <p id="no-snapshot" class="hint" hidden>No snapshot yet. Click "Scan now" to take the first one.</p>
+
+    <section id="tab-overview" class="tab">
+      <div class="tiles" id="tiles"></div>
+      <div class="card">
+        <h3>Databases</h3>
+        <p class="muted small">Allocated to globals and free space inside each database file. File size includes some overhead on top of both.<span class="physical-note" hidden> Physical sizes: the Hide filters do not apply.</span></p>
+        <div id="chart-databases" class="chart"></div>
+        <div class="table-wrap"><table id="table-databases"></table></div>
+      </div>
+      <div class="card">
+        <h3>Namespaces <span class="tag filter-note" hidden></span></h3>
+        <p class="muted small">Space allocated to the globals each namespace sees. A database shared by several namespaces counts in each of them.</p>
+        <div id="chart-namespaces" class="chart"></div>
+        <div class="table-wrap"><table id="table-namespaces"></table></div>
+      </div>
+    </section>
+
+    <section id="tab-namespace" class="tab" hidden>
+      <div class="filters sub">
+        <label>Namespace <select id="namespace"></select></label>
+      </div>
+      <p id="namespace-hint" class="hint" hidden></p>
+      <div class="card">
+        <h3>Where the space goes <span class="tag filter-note" hidden></span></h3>
+        <p class="muted small">Database &rsaquo; category &rsaquo; global, sized by allocated space. Click a block to zoom in.</p>
+        <div id="legend-categories" class="legend"></div>
+        <div id="chart-tree" class="chart tall"></div>
+      </div>
+      <div class="grid-2">
+        <div class="card">
+          <h3>Categories <span class="tag filter-note" hidden></span></h3>
+          <div id="chart-categories" class="chart short"></div>
+          <div class="table-wrap"><table id="table-categories"></table></div>
+        </div>
+        <div class="card">
+          <h3>Databases in this namespace <span class="tag filter-note" hidden></span></h3>
+          <p class="muted small physical-note" hidden>"Seen here" leaves out the hidden categories, file and free space are physical sizes.</p>
+          <div class="table-wrap"><table id="table-ns-databases"></table></div>
+        </div>
+      </div>
+      <div class="card">
+        <h3>Largest globals <span class="tag filter-note" hidden></span></h3>
+        <div class="table-wrap"><table id="table-globals" class="sortable"></table></div>
+      </div>
+      <div class="card">
+        <h3>Largest classes <span class="tag filter-note" hidden></span></h3>
+        <div class="table-wrap"><table id="table-classes" class="sortable"></table></div>
+      </div>
+      <!-- only when the namespace sees ^OBJ.DSTIME; counted live on request -->
+      <div class="card" id="dstime-card" hidden>
+        <h3>Pending IRIS BI changes <span class="muted">^OBJ.DSTIME</span></h3>
+        <p class="muted small">Classes with <code>DSTIME = "AUTO"</code> record every insert, update and delete here,
+          until a cube based on the class is built or synchronised. The changes of a class without a cube, or whose
+          cube is never synchronised, are never removed: the orphan scan reports them. Counted live, not from the snapshot.</p>
+        <div class="filters sub">
+          <button id="dstime-count" type="button">Count pending changes</button>
+          <span id="dstime-info" class="muted small-inline"></span>
+        </div>
+        <p id="dstime-note" class="hint" hidden></p>
+        <div class="table-wrap"><table id="table-dstime" class="sortable" hidden></table></div>
+      </div>
+      <!-- only when the namespace sees ^CacheStream; counted live on request -->
+      <div class="card" id="streams-card" hidden>
+        <h3>Shared stream storage <span class="muted">^CacheStream</span></h3>
+        <p class="muted small">IRIS keeps standalone global streams here, for many classes at once, so the snapshot cannot
+          say which class the space belongs to. Counting lists the largest streams and the classes that can store streams
+          here. Which of them nothing refers to any more, the orphan scan finds (Orphans tab).
+          Counted live, not from the snapshot.</p>
+        <div class="filters sub">
+          <button id="streams-count" type="button">Count streams</button>
+          <span id="streams-info" class="muted small-inline"></span>
+        </div>
+        <div class="grid-2" id="streams-tables" hidden>
+          <div>
+            <div class="stack-label">Largest streams</div>
+            <div class="table-wrap"><table id="table-streams-largest"></table></div>
+          </div>
+          <div>
+            <div class="stack-label">Classes that can store streams here</div>
+            <div class="table-wrap"><table id="table-streams-classes" class="sortable"></table></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="tab-classes" class="tab" hidden>
+      <div class="filters sub">
+        <label>Namespace <select id="class-namespace"></select></label>
+        <label>From <select id="class-from"></select></label>
+        <label>To <select id="class-to"></select></label>
+        <span id="class-period-info" class="muted small-inline"></span>
+      </div>
+      <p id="class-hint" class="hint" hidden></p>
+      <div class="card">
+        <h3>Class growth <span class="tag filter-note" hidden></span></h3>
+        <p class="muted small">Space of the globals each class stores data in, between the two snapshots. Click a class for its history.
+          Objects marked <span class="tag">IDs issued</span> come from the ID counter: deleted objects are still counted.</p>
+        <div class="table-wrap"><table id="table-class-growth" class="sortable clickable"></table></div>
+      </div>
+      <div class="card" id="class-detail" hidden>
+        <h3 id="class-detail-title"></h3>
+        <p id="class-detail-note" class="muted small"></p>
+        <div class="stack-label">Size</div>
+        <div id="chart-class-size" class="chart mini"></div>
+        <div class="stack-label" id="class-objects-label">Objects</div>
+        <div id="chart-class-objects" class="chart mini"></div>
+        <div class="stack-label">Bytes per object</div>
+        <div id="chart-class-bpo" class="chart mini"></div>
+        <div class="table-wrap"><table id="table-class-history"></table></div>
+      </div>
+    </section>
+
+    <section id="tab-growth" class="tab" hidden>
+      <div class="filters sub">
+        <label>From <select id="compare-from"></select></label>
+        <label>To <select id="compare-to"></select></label>
+        <span id="compare-period-info" class="muted small-inline"></span>
+      </div>
+      <div class="card">
+        <h3>Globals that changed most <span class="tag filter-note" hidden></span></h3>
+        <p class="muted small">Change in allocated space. Growth to the right, shrinkage to the left.</p>
+        <div id="chart-growth" class="chart tall"></div>
+        <div class="table-wrap"><table id="table-growth-globals"></table></div>
+      </div>
+      <div class="card">
+        <h3>Databases</h3>
+        <p class="muted small physical-note" hidden>Physical sizes: the Hide filters do not apply.</p>
+        <div class="table-wrap"><table id="table-growth-databases"></table></div>
+      </div>
+    </section>
+
+    <section id="tab-orphans" class="tab" hidden>
+      <div class="filters sub">
+        <label>Orphan scan <select id="orphan-scan"></select></label>
+        <button id="orphan-delete" type="button" class="ghost">Delete scan</button>
+        <span class="scan-controls">
+          <label>Older than
+            <select id="orphan-age">
+              <option value="7">a week</option>
+              <option value="31" selected>a month</option>
+              <option value="180">half a year</option>
+              <option value="365">a year</option>
+            </select>
+          </label>
+          <label>Namespace <select id="orphan-namespace"><option value="">All</option></select></label>
+          <label>Analyzer
+            <select id="orphan-analyzer">
+              <option value="">All</option>
+              <option value="interop">Interoperability messages</option>
+              <option value="deleted-classes">Globals of deleted classes</option>
+              <option value="global-streams">Global streams</option>
+              <option value="file-streams">File streams</option>
+              <option value="dstime">IRIS BI change log</option>
+              <option value="dicom-data">DICOM data</option>
+            </select>
+          </label>
+          <button id="orphan-run" type="button">Run orphan scan</button>
+        </span>
+      </div>
+      <div id="orphan-progress" class="progress" hidden>
+        <div class="progress-track"><div class="progress-fill" id="orphan-progress-fill"></div></div>
+        <span id="orphan-progress-text" class="muted"></span>
+        <button id="orphan-cancel" type="button" class="ghost">Cancel</button>
+      </div>
+      <p id="orphan-message" class="error" hidden></p>
+      <p class="muted small">Data nothing refers to any more, proven older than the minimum age. The scan only reads:
+        it never changes or deletes anything. It looks at interoperability messages, the globals of deleted classes, global and file streams, and the IRIS BI change log.
+        The filters at the top do not apply here.</p>
+      <p id="orphan-hint" class="hint" hidden></p>
+      <div class="tiles" id="orphan-tiles"></div>
+      <div class="card">
+        <h3>Reclaimable space per namespace</h3>
+        <p class="muted small">Space of the orphans, by how sure the scan is. Bodies count their own data, without their
+          index entries and the streams they point to. Globals count the space allocated to them,
+          streams the stored length of their nodes, stream files their size on disk, and IRIS BI changes are an estimate.</p>
+        <div id="chart-orphans" class="chart"></div>
+      </div>
+      <div class="card">
+        <h3>Findings</h3>
+        <p class="muted small"><strong>Orphans</strong> are proven older than the minimum age. <strong>Unproven</strong>:
+          nothing refers to them either, but they may be too young to tell, so they are not counted. Click a finding for its details.</p>
+        <div class="filters sub">
+          <label>Show
+            <select id="orphan-show">
+              <option value="">All findings</option>
+              <option value="open">Not deleted</option>
+              <option value="deleted">Deleted</option>
+            </select>
+          </label>
+        </div>
+        <div class="table-wrap"><table id="table-orphans" class="sortable clickable"></table></div>
+      </div>
+      <div class="card" id="orphan-detail" hidden>
+        <h3 id="orphan-detail-title"></h3>
+        <p id="orphan-detail-kind" class="muted small"></p>
+        <dl class="detail">
+          <dt>Age</dt><dd id="orphan-detail-age"></dd>
+          <dt>Notes</dt><dd id="orphan-detail-notes"></dd>
+          <dt id="orphan-detail-ids-label">IDs</dt><dd><span id="orphan-detail-ids"></span> <a id="orphan-detail-csv" href="#" download>Download all IDs (CSV)</a></dd>
+        </dl>
+        <!-- Byte Killer only: the latest deletion or check of this finding, and deleting it -->
+        <p id="orphan-detail-deletion" class="hint" hidden></p>
+        <ul id="orphan-detail-skipped" class="small" hidden></ul>
+        <div id="orphan-delete-row" class="filters sub" hidden>
+          <button id="orphan-delete-open" type="button" class="danger">Delete orphans&hellip;</button>
+          <button id="orphan-exports-delete" type="button" class="ghost" hidden>Delete exports&hellip;</button>
+          <span id="orphan-delete-why" class="muted small-inline"></span>
+        </div>
+      </div>
+    </section>
+
+    <!-- switching Byte Killer on: the danger zone -->
+    <dialog id="killer-dialog" class="delete-dialog" aria-labelledby="killer-title">
+      <div class="danger-head">
+        <img src="byte-killer-icon.png" alt="" class="danger-icon">
+        <h3 id="killer-title">Welcome to the danger zone!</h3>
+      </div>
+      <p class="warn"><strong>Data can be lost.</strong> Byte Killer deletes orphans: data in your databases that
+        byte-hunter found nothing refers to any more. A finding is a candidate, not proof that nothing uses the data:
+        check it before you delete anything.</p>
+      <ul class="small">
+        <li>This switches deleting on for the whole instance, for everyone with the ByteHunter_Cleanup privilege,
+          until someone switches it off again. Byte Killer itself shows only in this browser tab: a new login or tab
+          starts as Byte Hunter.</li>
+        <li>Every finding still needs its own confirmation, every orphan is checked again just before it goes, and it
+          is exported first unless you untick that.</li>
+        <li>Switching on and off, and every deletion, is written to the IRIS audit log.</li>
+      </ul>
+      <p><label>Type <strong>yes</strong> to switch Byte Killer on <input id="killer-confirm" autocomplete="off" spellcheck="false"></label></p>
+      <p id="killer-error" class="error" hidden></p>
+      <div class="dialog-buttons">
+        <button id="killer-on" type="button" class="danger" disabled>Enter the danger zone</button>
+        <button id="killer-cancel" type="button" class="ghost">Cancel</button>
+      </div>
+    </dialog>
+
+    <!-- Byte Killer: confirm deleting the orphans of one finding -->
+    <dialog id="delete-dialog" class="delete-dialog" aria-labelledby="delete-title">
+      <h3 id="delete-title">Delete orphans</h3>
+      <dl id="delete-summary" class="detail"></dl>
+      <p class="warn"><strong>This deletes data for good.</strong> Only the proven orphans go, never the unproven ones.
+        Each one is checked again just before it is deleted; the ones that no longer pass are skipped.</p>
+      <label class="check"><input type="checkbox" id="delete-export" checked> Export each one first, so it can be put back</label>
+      <p id="delete-export-where" class="muted small">
+        <span id="delete-export-info"></span>
+        <button id="delete-export-change" type="button" class="ghost">Change&hellip;</button>
+      </p>
+      <p id="delete-export-edit" class="small" hidden>
+        <label>Export folder <input id="delete-export-folder" size="48" autocomplete="off" spellcheck="false"></label>
+        <button id="delete-export-save" type="button">Save</button>
+        <button id="delete-export-cancel-edit" type="button" class="ghost">Cancel</button>
+        <span class="muted">Empty for the default, next to byte-hunter's database.</span>
+      </p>
+      <p><label>Type <strong>yes</strong> to delete <input id="delete-confirm" autocomplete="off" spellcheck="false"></label></p>
+      <div id="delete-progress" class="progress" hidden>
+        <div class="progress-track"><div class="progress-fill" id="delete-progress-fill"></div></div>
+        <span id="delete-progress-text" class="muted"></span>
+        <button id="delete-cancel" type="button" class="ghost">Cancel</button>
+      </div>
+      <p id="delete-result" class="hint" hidden></p>
+      <p id="delete-error" class="error" hidden></p>
+      <div class="dialog-buttons">
+        <button id="delete-check" type="button" class="ghost">Check only</button>
+        <button id="delete-run" type="button" class="danger" disabled>Delete</button>
+        <button id="delete-close" type="button" class="ghost">Close</button>
+      </div>
+    </dialog>
+
+    <section id="tab-snapshots" class="tab" hidden>
+      <div class="card">
+        <h3>Snapshots</h3>
+        <p class="muted small">Every scan, newest first. Databases, Namespaces and the Instance columns describe the
+          instance when the scan ran, not the snapshot. The scheduled task deletes snapshots older than the
+          RetentionDays setting (90 days by default). Deleting frees their space inside the database, the database file
+          does not shrink. A scan that is still running cannot be deleted.</p>
+        <p id="snapshot-storage" class="hint" hidden></p>
+        <div class="filters sub">
+          <button id="snapshot-delete" type="button" class="danger" disabled>Delete selected</button>
+          <span id="snapshot-info" class="muted small-inline"></span>
+        </div>
+        <div class="table-wrap"><table id="table-snapshots"></table></div>
+      </div>
+    </section>
+  </main>
+
+  <div id="tooltip-anchor"></div>
+  <script>document.write('<script src="app.js"><\/script>');</script>
+</body>
+</html>
