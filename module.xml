@@ -3,11 +3,18 @@
   <Document name="byte-hunter.ZPM">
     <Module>
       <Name>byte-hunter</Name>
-      <Version>0.26.1</Version>
+      <Version>0.26.2</Version>
       <Description>Disk usage and orphan analyser for InterSystems IRIS, IRIS for Health, Health Connect and HealthShare: size per namespace, database, global and class, orphaned data (message bodies, streams, DSTIME, deleted classes, DICOM data), and deleting it with export and restore when switched on. Terminal report, REST API and web dashboard.</Description>
       <Keywords>disk usage,storage,database,globals,monitoring,orphans,cleanup,interoperability,healthshare</Keywords>
+      <Author>
+        <Person>Marcel den Ouden</Person>
+        <CopyrightDate>2026</CopyrightDate>
+        <License>MIT</License>
+      </Author>
       <Packaging>module</Packaging>
       <SourcesRoot>src</SourcesRoot>
+      <!-- IPM refuses to install on anything older -->
+      <SystemRequirements Version=">=2022.1"/>
       <Resource Name="isc.bytehunter.PKG"/>
       <UnitTest Name="/tests" Package="isc.bytehunter.tests" Phase="test"/>
       <!-- after install and upgrade: rebuild indices whose definition changed -->
