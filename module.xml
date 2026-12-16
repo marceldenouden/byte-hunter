@@ -3,7 +3,7 @@
   <Document name="byte-hunter.ZPM">
     <Module>
       <Name>byte-hunter</Name>
-      <Version>0.26.2</Version>
+      <Version>0.26.3</Version>
       <Description>Disk usage and orphan analyser for InterSystems IRIS, IRIS for Health, Health Connect and HealthShare: size per namespace, database, global and class, orphaned data (message bodies, streams, DSTIME, deleted classes, DICOM data), and deleting it with export and restore when switched on. Terminal report, REST API and web dashboard.</Description>
       <Keywords>disk usage,storage,database,globals,monitoring,orphans,cleanup,interoperability,healthshare</Keywords>
       <Author>
@@ -18,6 +18,9 @@
       <Resource Name="isc.bytehunter.PKG"/>
       <UnitTest Name="/tests" Package="isc.bytehunter.tests" Phase="test"/>
       <!-- after install and upgrade: rebuild indices whose definition changed -->
+      <!-- before IPM sets the web applications to the attributes below (at the start of Activate): note the
+           authentication methods a site switched on (LDAP, Kerberos), which AfterInstall puts back -->
+      <Invoke Class="isc.bytehunter.Installer" Method="RememberWebApps" Phase="Compile" When="After"/>
       <Invoke Class="isc.bytehunter.Installer" Method="AfterInstall" Phase="Activate" When="After"/>
       <!-- dashboard files, no data: everything goes through the API.
            Copied to ${cspdir}byte-hunter (replacing what was there) and served by isc.bytehunter.web.Files -->

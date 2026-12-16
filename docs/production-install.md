@@ -101,6 +101,13 @@ value first so a second run does not add it twice):
 %SYS>do app.%Save()
 ```
 
+**After an upgrade.** IPM sets the web applications back to what `module.xml` says on every install and
+upgrade, `AutheEnabled` too. Since 0.26.3 byte-hunter notes the authentication methods before IPM does that
+and puts them back afterwards, so LDAP, Kerberos or delegated authentication switched on here survives an
+upgrade (the upgrade prints *kept the authentication methods of /api/byte-hunter*). For a few seconds during
+the upgrade, only Password works. The upgrade to 0.26.3 itself already keeps them, whatever version was
+installed before; upgrades to older versions do not, so tick them again after those.
+
 ## 5. Make sure the web server actually reaches IRIS
 
 If users log in with LDAP, check step 4 first: a missing LDAP checkmark on `/api/byte-hunter`
